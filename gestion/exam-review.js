@@ -15,6 +15,85 @@ async function openTeacherExamForReview(index) {
   window.open(signed.signedUrl, '_blank', 'noopener,noreferrer');
 }
 
+function examAnalysisList(items, emptyMessage) {
+  const values = Array.isArray(items) ? items : [];
+  if (!values.length) {
+    const empty = document.createElement('p');
+    empty.style.cssText = 'margin:6px 0;color:var(--muted)';
+    empty.textContent = emptyMessage;
+    return empty;
+  }
+  const list = document.createElement('ul');
+  list.style.cssText = 'margin:6px 0 0;padding-left:20px';
+  for (const item of values) {
+    const li = document.createElement('li');
+    li.style.margin = '5px 0';
+    if (typeof item === 'string') li.textContent = item;
+    else {
+      const quote = item?.quote || item?.text || '';
+      const suggestion = item?.suggestion || item?.correction || '';
+      const reason = item?.reason || item?.explanation || '';
+      li.textContent = [quote && `« ${quote} »`, suggestion && `→ ${suggestion}`, reason].filter(Boolean).join(' ');
+    }
+    list.append(li);
+  }
+  return list;
+}
+
+async function analyzeTeacherExam(index, button, resultHost) {
+  if (dbProfile?.role !== 'admin' || !supabaseClient) return;
+  const row = teacherExamRows[index];
+  if (!row) return;
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Analyse en cours…';
+  resultHost.hidden = false;
+  resultHost.textContent = 'Extraction du texte puis vérification…';
+  try {
+    const { data, error } = await supabaseClient.functions.invoke('analyze-exam', {
+      body: { submissionId: row.id }
+    });
+    if (error) throw error;
+    if (!data?.analysis) throw new Error(data?.error || 'Réponse d’analyse incomplète.');
+
+    resultHost.replaceChildren();
+    const heading = document.createElement('strong');
+    heading.textContent = 'Résultat du contrôle';
+    resultHost.append(heading);
+    const summary = document.createElement('p');
+    summary.style.margin = '6px 0';
+    summary.textContent = data.analysis.summary || 'Analyse terminée.';
+    resultHost.append(summary);
+
+    const addSection = (label, items, emptyMessage) => {
+      const section = document.createElement('div');
+      section.style.marginTop = '9px';
+      const title = document.createElement('strong');
+      title.textContent = label;
+      section.append(title, examAnalysisList(items, emptyMessage));
+      resultHost.append(section);
+    };
+    addSection('Orthographe et formulation', data.analysis.language_issues, 'Aucune remarque repérée. Relisez tout de même le document.');
+    addSection('Présentation et contenu', data.analysis.presentation_issues, 'Aucun problème évident repéré.');
+    addSection('À vérifier dans le fichier', data.checks, 'Les informations principales sont présentes et le fichier est lisible.');
+    if (Array.isArray(data.pagesWithoutText) && data.pagesWithoutText.length) {
+      const note = document.createElement('p');
+      note.style.cssText = 'margin:8px 0 0;color:var(--red)';
+      note.textContent = `Page(s) sans texte détecté : ${data.pagesWithoutText.join(', ')}. Vérifiez-les : elles peuvent contenir une image ou un schéma.`;
+      resultHost.append(note);
+    }
+    const disclaimer = document.createElement('p');
+    disclaimer.style.cssText = 'margin:10px 0 0;color:var(--muted);font-size:11px';
+    disclaimer.textContent = 'Contrôle automatique indicatif : vérifiez les remarques dans le document avant de prendre une décision.';
+    resultHost.append(disclaimer);
+  } catch (error) {
+    resultHost.textContent = 'Analyse impossible : ' + (error?.message || 'erreur inconnue') + (row.file_name?.toLowerCase().endsWith('.doc') ? ' Les anciens fichiers .doc doivent être enregistrés en .docx ou PDF.' : '');
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+}
+
 async function setTeacherExamReview(index, status) {
   if (dbProfile?.role !== 'admin' || !['accepted', 'refused'].includes(status)) return;
   const row = teacherExamRows[index];
@@ -100,6 +179,18 @@ window.addEventListener('DOMContentLoaded', () => {
       openButton.addEventListener('click', () => openTeacherExamForReview(index));
       actions.append(openButton);
       if (dbProfile.role === 'admin') {
+        const analyzeButton = document.createElement('button');
+        analyzeButton.type = 'button';
+        analyzeButton.className = 'btn secondary';
+        analyzeButton.textContent = 'Analyser avec l’IA';
+        const analysis = document.createElement('div');
+        analysis.hidden = true;
+        analysis.style.cssText = 'width:100%;padding:10px;margin-top:6px;border:1px solid var(--line);border-radius:8px;font-size:13px;line-height:1.5;white-space:normal';
+        analyzeButton.addEventListener('click', () => {
+          if (!window.confirm('Le texte extrait de cette épreuve sera envoyé à Groq pour repérer des erreurs. Le fichier original reste dans Supabase. Continuer ?')) return;
+          analyzeTeacherExam(index, analyzeButton, analysis);
+        });
+        actions.append(analyzeButton, analysis);
         const acceptButton = document.createElement('button');
         acceptButton.type = 'button';
         acceptButton.className = 'btn primary';
