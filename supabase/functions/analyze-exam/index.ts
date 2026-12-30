@@ -60,8 +60,10 @@ Deno.serve(async (request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const groqKey = Deno.env.get("GROQ_API_KEY");
+  const allowedEmail = Deno.env.get("EXAM_ANALYSIS_ADMIN_EMAIL")?.trim().toLowerCase();
   if (!supabaseUrl || !anonKey || !serviceKey) return json({ error: "Configuration Supabase incomplète." }, 500);
   if (!groqKey) return json({ error: "L’analyse IA n’est pas encore configurée. Ajoutez GROQ_API_KEY dans les secrets de la fonction Supabase." }, 503);
+  if (!allowedEmail) return json({ error: "Le compte autorisé pour l’analyse n’est pas configuré." }, 503);
 
   const authorization = request.headers.get("Authorization");
   if (!authorization) return json({ error: "Connexion requise." }, 401);
@@ -72,6 +74,9 @@ Deno.serve(async (request) => {
   const token = authorization.replace(/^Bearer\s+/i, "");
   const { data: authData, error: authError } = await userClient.auth.getUser(token);
   if (authError || !authData.user) return json({ error: "Session Supabase invalide. Reconnectez-vous." }, 401);
+  if ((authData.user.email || "").trim().toLowerCase() !== allowedEmail) {
+    return json({ error: "L’analyse est réservée au compte administrateur autorisé." }, 403);
+  }
 
   let submissionId = "";
   try {
