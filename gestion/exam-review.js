@@ -33,7 +33,7 @@ function examAnalysisList(items, emptyMessage) {
       const quote = item?.quote || item?.text || '';
       const suggestion = item?.suggestion || item?.correction || '';
       const reason = item?.reason || item?.explanation || '';
-      li.textContent = [quote && `« ${quote} »`, suggestion && `→ ${suggestion}`, reason].filter(Boolean).join(' ');
+      li.textContent = [quote && '« ' + quote + ' »', suggestion && '→ ' + suggestion, reason].filter(Boolean).join(' ');
     }
     list.append(li);
   }
@@ -53,7 +53,17 @@ async function analyzeTeacherExam(index, button, resultHost) {
     const { data, error } = await supabaseClient.functions.invoke('analyze-exam', {
       body: { submissionId: row.id }
     });
-    if (error) throw error;
+    if (error) {
+      let detail = '';
+      try {
+        const response = error.context instanceof Response ? error.context.clone() : null;
+        if (response) {
+          const payload = await response.json();
+          detail = typeof payload?.error === 'string' ? payload.error : '';
+        }
+      } catch { /* Keep the useful generic fallback below. */ }
+      throw new Error(detail || error.message || 'erreur inconnue');
+    }
     if (!data?.analysis) throw new Error(data?.error || 'Réponse d’analyse incomplète.');
 
     resultHost.replaceChildren();
@@ -79,7 +89,7 @@ async function analyzeTeacherExam(index, button, resultHost) {
     if (Array.isArray(data.pagesWithoutText) && data.pagesWithoutText.length) {
       const note = document.createElement('p');
       note.style.cssText = 'margin:8px 0 0;color:var(--red)';
-      note.textContent = `Page(s) sans texte détecté : ${data.pagesWithoutText.join(', ')}. Vérifiez-les : elles peuvent contenir une image ou un schéma.`;
+      note.textContent = 'Page(s) sans texte détecté : ' + data.pagesWithoutText.join(', ') + '. Vérifiez-les : elles peuvent contenir une image ou un schéma.';
       resultHost.append(note);
     }
     const disclaimer = document.createElement('p');
@@ -127,6 +137,9 @@ window.addEventListener('DOMContentLoaded', () => {
   if (typeof loadOriginal !== 'function') return;
   let migrationWarningShown = false;
   window.loadTeacherExamList = async function () {
+    // The original list renderer reads isTeacher outside its local scope.
+    // Publish the current role as a global binding before it runs.
+    window.isTeacher = dbProfile?.role === 'enseignant';
     await loadOriginal.apply(this, arguments);
     if (!teacherExamRows?.length || !supabaseClient || !dbProfile) return;
     const ids = teacherExamRows.map(row => row.id).filter(Boolean);
@@ -207,4 +220,3 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   };
 });
-
